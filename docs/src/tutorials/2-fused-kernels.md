@@ -44,11 +44,11 @@ package registers two kernels for it:
 | `:flash_mma` | the matrix-unit variant: Apple `simdgroup` matrices, or NVIDIA tensor cores (see [NVIDIA GPUs](#NVIDIA-GPUs)) |
 
 ```julia
-list_kernels()                 # the kernels, their variant counts and the selected one
-current_kernel()               # :default
+list_kernels(SDPA)             # the kernels, their variant counts and the selected one
+current_kernel(SDPA)           # :default
 
-use_kernel!(:flash_mma)        # this session, from the next top-level statement
-current_kernel()               # :flash_mma
+use_kernel!(SDPA, :flash_mma)  # this session, from the next top-level statement
+current_kernel(SDPA)           # :flash_mma
 ```
 
 `use_kernel!` is a *method*, not a table lookup, which keeps the op call type-stable. Two consequences follow from that:
@@ -162,7 +162,6 @@ Both kernels have a `backward`, and the layer is differentiable through it:
 
 - **Eager Enzyme** on device arrays uses KernelDispatch' one rule on `forward`, which runs `backward`. Enzyme cannot
   differentiate the ordinary Metal.jl code around it, so on Apple hardware training goes through Reactant.
-- **Under Reactant** the forward is a custom call in the compiled program. A gradient traced *through* a kernel
-  throws until Enzyme-JAX can differentiate a custom call
-  ([EnzymeAD/Enzyme#2516](https://github.com/EnzymeAD/Enzyme/issues/2516)); use `use_kernel=false` for differentiated
-  traced programs, and see [Compiling with Reactant](3-reactant.md).
+- **Under Reactant** the forward is a custom call in the compiled program. Reactant's own `@compile` refuses a
+  gradient traced through it; `KernelDispatch.Experimental.@compile` compiles one, with the backward's stages as
+  custom calls too. See [Compiling with Reactant](3-reactant.md#Gradients-through-the-kernels).
