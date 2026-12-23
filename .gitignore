@@ -2,6 +2,8 @@
 Manifest.toml
 **/Manifest.toml
 *.log
+*.cov
+**/*.cov
 
 # docs/ holds design notes (docs/*.md, docs/done/); only the documentation site is tracked
 docs/*.md
@@ -16,3 +18,5 @@ test/bench/kernels/*.csv
 test/*.csv
 test/fixtures/
 test/scratch/
+lta_matrix
+assets/logo_options
