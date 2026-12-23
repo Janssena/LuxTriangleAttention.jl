@@ -1,6 +1,6 @@
 name: CPU tests
 
-# The `cpu` backend of test/runtests.jl: needs no GPU (the Reactant tests run on its CPU client, the Python parity
+# The `cpu` and `reactant` backends of test/runtests.jl: needs no GPU (the Reactant tests run on its CPU client, the Python parity
 # sweeps read their recorded references, the lazy `python_fixtures` artifact, and run no Python). The `gpu` tests need an NVIDIA or Apple GPU and are run by hand.
 
 on:
@@ -33,6 +33,6 @@ jobs:
       - name: Install test dependencies
         run: julia --project=test -e 'using Pkg; Pkg.instantiate()'
       - name: Run the CPU tests
-        run: julia --project=test test/runtests.jl cpu
+        run: julia --project=test test/runtests.jl cpu reactant
         env:
           JULIA_TEST_VERBOSE: 'true'

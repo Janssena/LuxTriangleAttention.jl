@@ -26,7 +26,8 @@ function reference_sdpa(q, k, v, mask, bias)
 
     logits = Impl.batched_matmul(k, q .* scale;
         lhs_contracting_dim=1, rhs_contracting_dim=1, lhs_batching_dims=bd, rhs_batching_dims=bd)
-    logits = Impl.apply_attention_mask_bias(logits, mask, bias)
+    bias === nothing || (logits = logits .+ bias)
+    mask === nothing || (logits = ifelse.(mask, logits, typemin(eltype(logits))))
 
     m = maximum(logits; dims=1)
     l = sum(exp.(logits .- m); dims=1)

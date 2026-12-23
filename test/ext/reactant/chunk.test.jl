@@ -70,7 +70,7 @@ using Reactant, Enzyme
 
         # nchunks = 4 and 2, both within Reactant's default unroll threshold (4): the options alone (no global) must keep
         # them rolled. The test means that only while the threshold is not 0.
-        @test Reactant.Compiler.WHILE_UNROLL_THRESHOLD[] >= 4
+        @test something(Reactant.Compiler.WHILE_UNROLL_THRESHOLD[], 4) >= 4
         for cs in (2, 4)
             l = Attention(chn, head_dim, num_heads; bias_layout=:qk, chunk_size=cs)
             mod = @code_hlo compile_options = opts f(l, x_d, ps_d, st_d)
@@ -127,7 +127,7 @@ using Reactant, Enzyme
             @test allequal(exps)
         end
 
-        @test Reactant.Compiler.WHILE_UNROLL_THRESHOLD[] >= 4          # the options alone keep the reverse rolled
+        @test something(Reactant.Compiler.WHILE_UNROLL_THRESHOLD[], 4) >= 4          # the options alone keep the reverse rolled
 
         @testset "Attention, mask + bias (bias differentiated)" begin
             l_ref = Attention(chn, head_dim, num_heads; bias_layout=:qk)
