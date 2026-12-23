@@ -20,7 +20,7 @@ LTA.trimul_contraction_type(::KernelDispatch.MetalBackendTag, ::Type{T}, mode) w
     LTA.ishalf(T) ? Float32 : T
 
 # The one thing `flash_bwd_dq!` needs that KernelAbstractions cannot express: an atomic add on the
-# raw pointer `dbias` (see `_atomic_fadd!`'s docstring in `flash/backward.jl`). Metal has a native
+# raw pointer `dbias` (see `_atomic_fadd!`'s docstring in `attention/default/backward.jl`). Metal has a native
 # `atomic_fetch_add_explicit` for `Float32` device pointers (Metal 3.0+); the byte-offset arithmetic
 # here is exactly what `pointer(A, idx)` does for any device array, so this is the same operation
 # `@atomic A[idx] += val` performs on a real `MtlArray` — just spelled out for a raw pointer instead.
@@ -28,6 +28,6 @@ LTA._atomic_fadd!(ptr::Core.LLVMPtr{Float32,AS.Device}, idx::Integer, val::Float
     Metal.atomic_fetch_add_explicit(ptr + (Int32(idx) - Int32(1)) * Int32(sizeof(Float32)), val)
 
 # The matrix-unit kernel `:flash_mma`'s fragment hooks.
-include("LuxTriangleAttentionMetalExt/flash_mma.jl")
+include("LuxTriangleAttentionMetalExt/mma.jl")
 
 end # module

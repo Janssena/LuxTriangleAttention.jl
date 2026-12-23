@@ -30,5 +30,6 @@ LuxTriangleAttention.ending_permute(mask::AnyTracedRArray{Bool,3}) =
 # The rolled `@trace` chunking path (`_sdpa_enzyme_safe`, `chunked_compile_options`, `check_rolled`,
 # `_chunked_sdpa` and its helpers) lives in `ext/LuxTriangleAttentionReactantExt/chunk.jl`.
 include("LuxTriangleAttentionReactantExt/chunk.jl")
+include("LuxTriangleAttentionReactantExt/chunk_trimul.jl")      # `TriMul`'s token blocks, rolled
 
 end # module LuxTriangleAttentionReactantExt

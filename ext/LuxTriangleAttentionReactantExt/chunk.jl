@@ -114,72 +114,28 @@ function _sdpa_enzyme_safe_core(q::AnyTracedRArray{TQ,N}, k, v, mask, bias) wher
 end
 
 """
-    chunked_compile_options(; kwargs...) -> Reactant.CompileOptions
+    chunked_compile_options(; excluded_passes=String[], kwargs...) -> Reactant.CompileOptions
 
-`CompileOptions` under which the rolled chunk loop actually survives to the executable. Pass to
-`@compile` / `@code_hlo` as `compile_options=…`; `kwargs` are forwarded to `CompileOptions`.
+`CompileOptions` under which the rolled chunk loop survives to the executable, forward and reverse. Pass to
+`@compile` / `@code_hlo` as `compile_options=…`; `kwargs` are forwarded to `CompileOptions`, and `excluded_passes`
+are excluded on top of the two below.
 
-Emitting a `stablehlo.while` is not enough — two Enzyme-HLO passes each turn it back into the
-unchunked graph, and which one fires depends on the chunk count (verified by op-counting the
-optimized module at N=64):
+Emitting a `stablehlo.while` is not enough: two Enzyme-HLO passes turn it back into the unchunked graph, and these
+options exclude both, for this compile only.
 
-  - `greedy_while_loop_batch_fission` sees that the iterations are independent and fuses them into
-    a single dot_general batched over all chunks. Same live scores as no chunking. This one fires
-    at ANY chunk count and is what gets held off here.
-  - the while-loop unroller fires when `nchunks <= Reactant.Compiler.WHILE_UNROLL_THRESHOLD[]`
-    (default **4**), giving `nchunks` copies of the body. A global `Ref`, so it cannot be set
-    per-compile: set it to `0` yourself. `check_rolled` will catch it.
+  - `greedy_while_loop_batch_fission` sees that the iterations are independent and fuses them into one `dot_general`
+    batched over all chunks: the same live scores as no chunking. It fires at any chunk count.
+  - `enzyme_hlo_unroll` unrolls a loop of at most `Reactant.Compiler.WHILE_UNROLL_THRESHOLD[]` (default 4) trips. The
+    forward's loop has `nchunks` trips, but the reverse's checkpointed loops have `O(√nchunks)`, so at the default the
+    reverse unrolls at any chunk count (Reactant 0.2.299: nchunks 2, 4 and 8).
 
-Both are doing their job — independent iterations normally SHOULD be batched. Rolling is wanted
-here only because the whole point is to serialise them.
-
-"Keep `nchunks > 4`" does NOT hold for the REVERSE pass — see [`_warn_unroll_threshold`](@ref).
-`checkpointing=true` nests the loop in two, with trip counts of order `sqrt(nchunks)`, so the
-reverse's sub-loops sit under the default threshold and get unrolled at essentially any chunk
-count. The forward's single loop is unaffected and does follow the `nchunks > 4` rule. Setting
-`WHILE_UNROLL_THRESHOLD[] = 0` is the only reliable fix, for either pass.
-
-Reactant ≥ 0.2.278 can exclude the one pass by name; older versions only have the blunter
-`disable_loop_raising_passes`, which turns off the surrounding loop-raising family too. Verified
-to keep the `while` on 0.2.264 and 0.2.278.
+Both passes are doing their job, since independent iterations normally should be batched; here they undo the point of
+chunking, which is to run one slice at a time. The numbers are the same either way, so check the structure with
+[`check_rolled`](@ref).
 """
-function LuxTriangleAttention.chunked_compile_options(; kwargs...)
-    if any(m -> :excluded_passes in Base.kwarg_decl(m), methods(Reactant.CompileOptions))
-        return Reactant.CompileOptions(;
-            excluded_passes=["greedy_while_loop_batch_fission"], kwargs...)
-    end
-    return Reactant.CompileOptions(; disable_loop_raising_passes=true, kwargs...)
-end
-
-"""
-    _warn_unroll_threshold()
-
-Warn once if `Reactant.Compiler.WHILE_UNROLL_THRESHOLD[]` is not `0` when the rolled chunk loop is
-about to be traced.
-
-The threshold is documented (see [`chunked_compile_options`](@ref)) as protecting the FORWARD
-`stablehlo.while` as long as `nchunks > WHILE_UNROLL_THRESHOLD[]`. It does not protect the
-REVERSE: `checkpointing=true` (below) rewrites the reverse into a nested pair of loops whose trip
-counts are `O(sqrt(nchunks))`, not `nchunks` — so both nested bounds land under the default
-threshold of `4` for any chunk count worth using, and the reverse is unrolled regardless of
-`nchunks`. Verified: `nchunks` of 5, 6, 8 and 10 all fully unroll the reverse at the default
-threshold (`4`), while all four stay rolled once `WHILE_UNROLL_THRESHOLD[]` is set to `0`.
-
-An unrolled reverse silently gives back the entire memory bound chunking exists for — worse, on
-some Reactant versions (verified: 0.2.264) it does not even compile, hanging indefinitely instead.
-`WHILE_UNROLL_THRESHOLD[] = 0` is a global `Ref` and cannot be set per-compile via
-`CompileOptions`; it must be set by the caller before `@compile`/`@code_hlo`.
-"""
-function _warn_unroll_threshold()
-    thr = Reactant.Compiler.WHILE_UNROLL_THRESHOLD[]
-    thr == 0 || @warn """
-    `Reactant.Compiler.WHILE_UNROLL_THRESHOLD[]` is $thr (not `0`) while compiling chunked \
-    attention. This does not protect the REVERSE pass: checkpointing nests the loop in two, with \
-    trip counts of order `sqrt(nchunks)`, so the reverse is unrolled at essentially any chunk \
-    count — silently negating the memory bound chunking exists for (and it may also unroll the \
-    forward, if `nchunks <= WHILE_UNROLL_THRESHOLD[]`). Set \
-    `Reactant.Compiler.WHILE_UNROLL_THRESHOLD[] = 0` before compiling the backward pass.
-    """ maxlog = 1
+function LuxTriangleAttention.chunked_compile_options(; excluded_passes=String[], kwargs...)
+    return Reactant.CompileOptions(;
+        excluded_passes=["greedy_while_loop_batch_fission", "enzyme_hlo_unroll", excluded_passes...], kwargs...)
 end
 
 """
@@ -218,7 +174,6 @@ function LuxTriangleAttention._chunked_sdpa(
     L % chunk_size == 0 ||
         return LuxTriangleAttention._chunked_sdpa_unrolled(chunk_size, q, k, v, mask, bias)
 
-    _warn_unroll_threshold()
     nchunks = L ÷ chunk_size
 
     # Split the chunked axis in two: `[…, L, …]` → `[…, chunk_size, nchunks, …]`. Column-major makes
