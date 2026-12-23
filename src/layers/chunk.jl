@@ -4,9 +4,9 @@
 """
     chunked_compile_options(; kwargs...)
 
-`Reactant.CompileOptions` under which a `chunk_size`d attention stays rolled rather than being
-optimized back into the unchunked graph. Requires Reactant to be loaded; the method in
-`LuxTriangleAttentionReactantExt` documents which passes it holds off and why.
+`Reactant.CompileOptions` under which a `chunk_size`d attention stays rolled, forward and reverse, rather than being
+optimized back into the unchunked graph: `@compile compile_options=chunked_compile_options() f(args...)`. Requires
+Reactant to be loaded; the method in `LuxTriangleAttentionReactantExt` documents which passes it holds off and why.
 """
 function chunked_compile_options end
 

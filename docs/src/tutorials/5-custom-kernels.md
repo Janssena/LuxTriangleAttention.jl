@@ -15,7 +15,7 @@ arguments **you** give it straight to your binary, in the order you choose, in p
 
 ```julia
 using LuxTriangleAttention
-use_kernel!(:trifast)                                          # the next top-level statement on
+use_kernel!(SDPA, :trifast)                                    # the next top-level statement on
 KernelDispatch.forward(SDPA(), Trifast(), q, k, v, mask, bias) # or one call with it, no global switch
 ```
 
@@ -116,9 +116,10 @@ lengths lazily when there is no variant at all. See [Fused attention kernels](2-
   around it. Its payoff is CUDA.
 - the layer-level reverse helper, eager or traced: on a trace it emits the backward custom calls.
 
-A gradient traced *through* a kernel under Reactant throws until Enzyme-JAX can differentiate a custom call
-([EnzymeAD/Enzyme#2516](https://github.com/EnzymeAD/Enzyme/issues/2516)). Use `use_kernel=false` for differentiated
-traced programs.
+Under Reactant, a gradient traced *through* a kernel compiles with `KernelDispatch.Experimental.@compile` (Reactant's
+own `@compile` refuses it): each call of the op is differentiated by its `backward`, run on traced arrays. For that,
+`forward` must return an array or a tuple of floating-point arrays, and `backward` one gradient per argument
+(`nothing` for non-float ones).
 
 ## 6. Other backends and operations
 

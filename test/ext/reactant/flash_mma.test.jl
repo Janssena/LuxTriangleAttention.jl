@@ -1,5 +1,5 @@
 # `:flash_mma` under Reactant on the GPU's client (`traced_client()`): the `Attention` layer with
-# `use_kernel!(:flash_mma)` traced into the backend's kernel custom call (`TRACED_CALL_TARGET`), against the same layer
+# `use_kernel!(SDPA, :flash_mma)` traced into the backend's kernel custom call (`TRACED_CALL_TARGET`), against the same layer
 # on the plain softmax path. The traced path binds the same explicit argument lists as the eager one
 # (`KernelDispatch.forward`); what is new against `:default` is a binary that covers more rows per group
 # than it has threads (its `tile`, which divides the launch's `extent`), and the untransposed bias.
@@ -14,7 +14,7 @@ if _MPS_MMA === nothing || GPU === nothing
 else
     const _PREV_BACKEND_MMA = Reactant.XLA.default_backend()
     Reactant.set_default_backend(_MPS_MMA)
-    prev = LuxTriangleAttention.current_kernel()
+    prev = current_kernel(SDPA)
     try
         @testset "traced Attention on :flash_mma, $T, head dimension $hd" for T in (Float32, Float16), hd in (16, 8)
             C, H, N, S, B = 32, 2, 24, 7, 1
@@ -25,7 +25,7 @@ else
             # A trace cannot tune; tune the length the layer will call with, ahead of time.
             tune_flash_mma!(N; dim=hd, T)
             tune_flash_kernel!(N; dim=hd, T)    # `:default` too: it is what a head dimension the matrix units cannot take falls back to
-            use_kernel!(:flash_mma)
+            use_kernel!(SDPA, :flash_mma)
             rng = Random.Xoshiro(4)
             lk = Attention(C, hd, H; use_kernel=static(true))
             lh = Attention(C, hd, H; use_kernel=static(false))
@@ -49,7 +49,7 @@ else
             GPU === :metal && hd == 16 && @test occursin("lta_flash_mma_fwd", ir)   # the kernel's name rides in the call on Metal
         end
     finally
-        use_kernel!(prev)
+        use_kernel!(SDPA, prev)
         Reactant.set_default_backend(_PREV_BACKEND_MMA)
     end
 end

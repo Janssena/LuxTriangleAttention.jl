@@ -95,7 +95,7 @@ end
 # forward output unchanged relative to neither being set, and the two are rejected together at
 # construction (a fused kernel already tiles the keys, so there is nothing left for `chunk_size` to
 # slice). SDPA-path-level routing (does `SDPA()` itself return the right thing) is
-# `test/kernels/sdpa_op.test.jl`; this is the layer-level seam that picks a path.
+# `test/kernels/attention/op.test.jl`; this is the layer-level seam that picks a path.
 
 @testset "use_kernel / chunk_size routing" begin
     rng = Random.Xoshiro(42)

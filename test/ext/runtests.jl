@@ -4,7 +4,7 @@
 # files use, and run when that backend is the one found. Everything traced by Reactant is in `reactant/`: against the native
 # layer in Float32, or at 16 bits where the compiler's rewrites matter. The traced KERNEL tests run only with a GPU.
 #
-# `device_call` was removed from KernelDispatch.jl (see `metal/flash_mma.test.jl` for the `ka_compile` replacement).
+# `device_call` was removed from KernelDispatch.jl (see `metal/mma.test.jl` for the `ka_compile` replacement).
 
 # XLA multiplies Float32 matrices at TF32 precision on NVIDIA GPUs from Ampere on (its default `dot_general` precision): a
 # relative error of ~3e-4 against Float32 (measured on an A40), which the Float32 tolerances of
@@ -19,13 +19,14 @@ function reactant_exact(f)
 end
 
 selected("ext_metal"; backend=:gpu) && gpu_backend() === :metal && @testset verbose = VERBOSE "Metal" begin
-    include("metal/flash_mma.test.jl")        # ext/LuxTriangleAttentionMetalExt/flash_mma.jl
+    include("metal/mma.test.jl")              # ext/LuxTriangleAttentionMetalExt/mma.jl
     include("metal/tune.test.jl")             # what the Apple compiler does with the tuned kernels
 end
 
 selected("ext_cuda"; backend=:gpu) && gpu_backend() === :cuda && @testset verbose = VERBOSE "CUDA" begin
     include("cuda/device.test.jl")            # ext/LuxTriangleAttentionCUDAExt.jl
-    include("cuda/flash_mma.test.jl")         # ext/LuxTriangleAttentionCUDAExt/flash_mma.jl
+    include("cuda/mma.test.jl")               # ext/LuxTriangleAttentionCUDAExt/mma.jl
+    include("cuda/trimul_enzyme.test.jl")     # TriMul's backward through KernelDispatch' Enzyme rule, end to end
 end
 
 selected("ext_reactant"; backend=:reactant) && @testset verbose = VERBOSE "Reactant" begin
@@ -36,6 +37,7 @@ selected("ext_reactant"; backend=:reactant) && @testset verbose = VERBOSE "React
         @testset "TriangleAttention, 16-bit" begin include("reactant/triangle_attention.test.jl") end
         @testset "StableLayerNorm" begin include("reactant/primitives.test.jl") end
         @testset "TriMulCore" begin include("reactant/tri_mul_core.test.jl") end             # Folded and HalfSafe
+        @testset "TriangleMultiplication(use_kernel=true)" begin include("reactant/trimul_kernel.test.jl") end   # traces the layer
     end
 end
 
@@ -44,5 +46,8 @@ selected_traced_on_gpu("kernel") && @testset verbose = VERBOSE "Reactant, kernel
         @testset "SDPA kernel launches" begin include("reactant/kernel_launch.test.jl") end
         @testset "Attention(use_kernel=true)" begin include("reactant/attention_kernel.test.jl") end
         @testset ":flash_mma" begin include("reactant/flash_mma.test.jl") end
+        @testset "TriangleMultiplication on :functional" begin include("reactant/trimul_kernel_grad.test.jl") end
+        @testset ":functional in token blocks" begin include("reactant/trimul_kernel_blocked.test.jl") end   # ext/.../chunk_trimul.jl
+        @testset "memory of the blocked TriMul" begin include("reactant/trimul_peak.test.jl") end            # one process per row
     end
 end

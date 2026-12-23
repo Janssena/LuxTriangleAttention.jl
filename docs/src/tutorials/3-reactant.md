@@ -51,12 +51,12 @@ Enzyme-HLO passes can turn it back into the unchunked graph.
 
 - `greedy_while_loop_batch_fission` sees the iterations are independent and fuses them into one batched
   `dot_general`. It fires at any chunk count.
-- the while-loop unroller fires when `nchunks <= Reactant.Compiler.WHILE_UNROLL_THRESHOLD[]` (default 4).
+- `enzyme_hlo_unroll` unrolls loops of at most `Reactant.Compiler.WHILE_UNROLL_THRESHOLD[]` (default 4) trips. The
+  reverse's checkpointed loops have about `√nchunks` trips, so at the default the reverse unrolls at any chunk count.
 
-[`chunked_compile_options`](@ref) holds off the first, and the threshold is a global you set yourself:
+[`chunked_compile_options`](@ref) excludes both, for that one compile:
 
 ```julia
-Reactant.Compiler.WHILE_UNROLL_THRESHOLD[] = 0
 opts = LuxTriangleAttention.chunked_compile_options()
 compiled = @compile compile_options=opts f(attn, dev(x), dev(ps), dev(st))
 ```
@@ -68,22 +68,14 @@ mod = @code_hlo compile_options=opts f(attn, dev(x), dev(ps), dev(st))
 LuxTriangleAttention.check_rolled(mod)       # true: a `stablehlo.while` is still there
 ```
 
-The numbers are identical either way, which is how an unrolled, memory-hungry program goes unnoticed.
-The threshold matters most for the **reverse** pass: Reactant's checkpointing nests the loop in two, with trip counts
-of order `sqrt(nchunks)` that fall under the default threshold at essentially any chunk count, and the layer warns
-once if the threshold is not `0`. On some Reactant versions an unrolled reverse does not even compile.
+The numbers are identical either way, which is how an unrolled, memory-hungry program goes unnoticed. Compiling a
+gradient? Pass the same options: the reverse is the pass most prone to unrolling.
 
-!!! warning "Verify the reverse before relying on a chunk size"
-    Differentiating the rolled loop hits an unfixed Reactant/Enzyme defect for some configurations: the chunk write
-    becomes a `dynamic_update_slice` with an update one rank too many (`update rank does not match operand rank`),
-    which aborts the process. The forward is unaffected. No rule predicts it; on a bare `Attention` (chn = 32,
-    head_dim = 8, 4 heads) it was the same at every `N` tried:
-
-    | nchunks | 2 | 3 | 4 | 5 | 6 |
-    |:--------|:-:|:-:|:-:|:-:|:-:|
-    | reverse | ✗ | ✗ | ✓ | ✗ | ✓ |
-
-    A given `nchunks` may work or fail depending on the surrounding layer. Try the gradient before committing to one.
+!!! note "Older Reactant: verify the reverse before relying on a chunk size"
+    Before Reactant 0.2.299, differentiating the rolled loop aborted the process for some chunk counts (2, 3 and 5 on
+    a bare `Attention`): the chunk write became a `dynamic_update_slice` with an update one rank too many (`update
+    rank does not match operand rank`). On 0.2.299 every count tried (2, 3, 4, 5, 6 and 8) compiles, stays rolled and matches the
+    unchunked gradient. On an older Reactant, try the gradient before committing to a chunk size.
 
 Chunk sizes that do not divide the axis fall back to the unrolled form, with the same result.
 
@@ -111,10 +103,43 @@ Three things to know:
   *Traced launches* page), and a KernelDispatch without it silently returns wrong values for a fused kernel compiled
   with Reactant on an NVIDIA GPU: the symptom is a relative error of order 1 whenever a bias is present, while eager calls
   are exact. The traced kernel tests (`test/ext/reactant/`) check it on every run.
-- **Forward only.** A gradient traced *through* a kernel throws until Enzyme-JAX can differentiate a custom call
-  ([EnzymeAD/Enzyme#2516](https://github.com/EnzymeAD/Enzyme/issues/2516)). To train under Reactant use the
-  unfused layer (optionally with `chunk_size`), and use the kernel for inference. You can still call the kernels'
-  `backward` directly.
+- **Gradients need KernelDispatch's compiler.** Reactant's own `@compile` refuses a gradient traced *through* a kernel,
+  since Enzyme-JAX cannot differentiate a custom call ([EnzymeAD/Enzyme#2516](https://github.com/EnzymeAD/Enzyme/issues/2516)).
+  `KernelDispatch.Experimental.@compile` can compile one: see below.
+
+### Gradients through the kernels
+
+Compile the gradient with `KernelDispatch.Experimental.@compile` in place of `Reactant.@compile`. Each kernel call is
+then differentiated by the op's own `backward`, whose stages are custom calls in the same compiled program, so both
+the forward and the backward of the attention run fused:
+
+```julia
+using Enzyme, KernelDispatch
+model = TriangleAttention(128, 32, 4; use_kernel=true)
+loss(m, x, mask, ps, st) = sum(abs2, first(m(x, mask, ps, st)))
+grads(m, x, mask, ps, st) = Enzyme.gradient(Reverse, loss, Const(m), x, Const(mask), ps, Const(st))
+
+g = KernelDispatch.Experimental.@compile grads(model, x, mask, ps, st)   # x, mask, ps, st: Reactant arrays
+_, dx, _, dps, _ = g(model, x, mask, ps, st)
+```
+
+The rules, from KernelDispatch:
+
+- Reverse mode only.
+- The device arrays are positional arguments of the compiled function (or inside its Tuples and NamedTuples, such as
+  `ps`), not captured variables or keywords.
+- The kernel is the one selected when compiling (`use_kernel!`), and must be tuned beforehand, as for a forward.
+- The API is experimental: KernelDispatch makes no versioning promise for it yet.
+
+`TriangleMultiplication(use_kernel=true)` runs its `:default` kernel eagerly only: it works in place, which jax-mps cannot
+trace. Under a trace on Metal the default therefore hands over to `TriMul`'s `:functional` kernel (an `@info` says so), which
+runs every stage over all tokens at once with no in-place updates and traces in both directions (Float32 gradients);
+on other backends a trace runs the layer's own forward. Select `:functional` explicitly to use it there too:
+
+```julia
+use_kernel!(TriMul, :functional)          # at top level: a switch applies from the next expression
+compiled = KernelDispatch.Experimental.@compile grads(model, x, mask, ps, st)
+```
 
 ## Float32 on NVIDIA GPUs: TF32
 

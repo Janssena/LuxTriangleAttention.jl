@@ -33,8 +33,8 @@ Two things that are silent when wrong:
 
 ## The built-in argument lists
 
-Written once, in `src/kernels/stage_args.jl` (`stage_args`, used by the op and by the tuner alike), and pinned by
-`test/kernels/stage_args.test.jl`. Each launch's threadgroups are
+Written once, in `src/kernels/attention/stage_args.jl` (`stage_args`, used by the op and by the tuner alike), and pinned by
+`test/kernels/attention/stage_args.test.jl`. Each launch's threadgroups are
 `(cld(Nq, rows), Nj, H·B)` with `rows` the binary's `tile[1]`.
 
 ```

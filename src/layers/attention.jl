@@ -20,7 +20,7 @@ Multi-head attention layer. Supports self-attention, cross-attention, and gated 
   (where possible).
 - `use_gate`: If `true` (or `static(true)`), applies a sigmoid gating to the attention output.
 - `use_kernel`: If `true` (or `static(true)`), routes attention through the default (or user-defined) 
-  fused kernel (see [`use_kernel!`](@ref) / [`tune_flash_kernel!`](@ref)) 
+  fused kernel (see `use_kernel!` / [`tune_flash_kernel!`](@ref)) 
   instead of `Lux.scaled_dot_product_attention`. Defaults to `false`.
 
   This only takes effect on GPU arrays. On CPU, [`SDPA`](@ref) always runs the ordinary

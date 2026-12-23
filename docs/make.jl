@@ -25,6 +25,7 @@ makedocs(;
             "Half precision" => "tutorials/4-half-precision.md",
             "Your own attention kernel" => "tutorials/5-custom-kernels.md",
         ],
+        "Preferences" => "preferences.md",
         "Kernel operands" => "kernel-operands.md",
         "API reference" => "api.md",
         "Internals" => "internals.md",

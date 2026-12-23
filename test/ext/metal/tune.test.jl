@@ -15,7 +15,7 @@ const LTAt2 = LuxTriangleAttention
 if Metal.functional()
     @testset "Metal tuning" begin
         @testset "no stage keeps a register tuple on the stack (dim=$dim)" for dim in (8, 16, 24, 32)
-            # See note 4 at the top of `src/kernels/flash/forward.jl`: an `alloca` left in the IR
+            # See note 4 at the top of `src/kernels/attention/default/forward.jl`: an `alloca` left in the IR
             # made the forward 5-6x slower on an M1 Pro, with correct results — so only this check
             # would ever notice it coming back.
             for stage in LTAt2.FLASH_STAGES, cfg in ((; tg=128, kt=32, sb=4), (; tg=64, kt=16, sb=8))
@@ -59,7 +59,7 @@ if Metal.functional()
                 end
             end
             # BFloat16 operands: Apple's compiler for the M1 GPU cannot build a bfloat fragment from
-            # register values (it computes zeros; see `ext/LuxTriangleAttentionMetalExt/flash_mma.jl`), so the gate rejects
+            # register values (it computes zeros; see `ext/LuxTriangleAttentionMetalExt/mma.jl`), so the gate rejects
             # them and BFloat16 storage runs with Float32 operands here. Broken until Apple's is fixed.
             V = LTAt2.verification_problem(dim, BF)
             @test_broken LTAt2.verify_stage(LTAt2.FlashMMA(), :fwd, mma(BF, BF)(:fwd), V)

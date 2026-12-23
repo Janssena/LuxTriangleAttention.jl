@@ -1,19 +1,11 @@
-# The SAME backward as `test/kernels/flash/backward.gpu.test.jl`, reached the OTHER way: as the reverse
-# rule on a `stablehlo.custom_call`, via the Reactant extension's traced registry-entry launcher
-# (`launch_forward!` / `traced_reverse` in KernelDispatch' `ext/KernelDispatchReactantExt.jl`). It runs only with a GPU, traced to its client (`traced_client()`: jax-mps for Metal, XLA's own for CUDA). What is under test here is the
-# EXTENSION's own machinery — the LTA-layout <-> kernel-layout reversals, the operand ORDER in the
-# buffer table, the `(output, lse)` results being fed back in as the reverse's own operands, and the
-# `enzyme.reverse` attribute actually landing on the call — not the kernel math itself, which the
-# sibling file already pins independently.
+# The SAME backward as `test/kernels/attention/default/backward.gpu.test.jl`, reached the OTHER way: `SDPA`'s
+# `KernelDispatch.backward` called on traced arrays, so each stage is a `stablehlo.custom_call` on the GPU's Reactant
+# client (`traced_client()`: jax-mps for Metal, XLA's own for CUDA). Under test is the extension's machinery — the
+# layout reversals, the operand order in the buffer table, the zero-filled `dbias` — not the kernel math, which the
+# sibling file pins.
 #
-# The reverse rule is called DIRECTLY here rather than through `Enzyme.gradient`, and that is the
-# point: it is an ordinary function emitting ordinary custom_calls, which jax-mps executes today, so
-# its numbers are checkable now. Having Enzyme *invoke* it additionally requires an Enzyme-JAX built
-# with the `enzyme.reverse` custom-call rule, which the released Reactant does not ship — on stock
-# Reactant an `Enzyme.gradient` through this path fails with "could not compute the adjoint for this
-# operation". Splitting the two means the rule's own correctness is pinned regardless of that, and
-# the only thing left resting on the unreleased pass is whether Enzyme calls it (which that pass
-# verifies by signature, so it is a loud failure rather than a silent one).
+# The backward is called directly here. Having Enzyme reach it (through `KernelDispatch.Experimental.@compile`) is
+# `attention_kernel.test.jl`'s traced-gradient testset.
 
 using Test, Random, Reactant
 
@@ -42,7 +34,7 @@ else
 
         # `_ensure_variant` refuses to tune the `:default` kernel mid-trace (compiling it is eager
         # device work the tracer would otherwise capture — see its docstring in
-        # `src/kernels/sdpa_op.jl`) and throws instead. Tuned explicitly here, ahead of any `@jit`
+        # `src/kernels/attention/op.jl`) and throws instead. Tuned explicitly here, ahead of any `@jit`
         # call below, rather than relying on some earlier test file having already done it as a side
         # effect — that dependency is real (`Metal`'s in-memory kernel registry persists for the rest
         # of the process either way) but fragile to lean on across files. `Metal` has to be
@@ -145,7 +137,7 @@ else
                 qrd, krd, vrd, Enzyme.Const(mrd), brd)
             # `dbias` is the one to watch here: `flash_bwd_dq!` ACCUMULATES it with atomics, and
             # jax-mps allocates custom-call outputs uninitialised (a bare `allocator::malloc` in
-            # metal_kernel_lib.cc). Without the `"zero_init"` flag `_emit_stage` puts on the `dbias`
+            # metal_kernel_lib.cc). Without the `bytes_to_zero` KernelDispatch puts on the zero-filled `dbias`
             # result, `dbias` lands on top of whatever memory MLX recycled — the square case above
             # passed only when that memory happened to be fresh. See docs/done/BUG_traced_dbias.md.
             for (i, j, nm) in ((1, 1, "dq"), (2, 2, "dk"), (3, 3, "dv"), (4, 5, "dbias"))
@@ -157,11 +149,9 @@ else
 
         @testset "the traced backward zero-fills the accumulated dbias" begin
             # `flash_bwd_dq!` ACCUMULATES `dbias` with atomics and jax-mps hands custom-call results
-            # over uninitialised, so the backward's `dbias` result must ask for `zero_init`
+            # over uninitialised, so the backward's `dbias` result must ask for `bytes_to_zero`
             # (docs/done/BUG_traced_dbias.md). The numbers above can pass by luck on fresh memory;
-            # this pins the flag itself. (Attaching the backward to the FORWARD call as an
-            # `enzyme.reverse` function was dropped with the KernelDispatch slimming: Enzyme-JAX does not
-            # honour it, and a traced gradient through a kernel throws instead.)
+            # this pins the flag itself.
             function bwd(q, k, v, mask, bias)
                 o, lse = LuxTriangleAttention.SDPA()(q, k, v, mask, bias)
                 sdpa_bwd(q, k, v, mask, bias, o, lse,
@@ -172,7 +162,7 @@ else
             @test length(collect(eachmatch(Regex(TRACED_CALL_TARGET), ir))) == 4   # fwd + dq, dk, dv
             # The flag is how jax-mps (Metal) is told to zero a result; XLA's kernel-call handler on CUDA instead gets every
             # output as a zero-filled operand aliased to its result, so the numbers above are what pin dbias there.
-            GPU === :metal && @test occursin("zero_init", ir)
+            GPU === :metal && @test occursin("bytes_to_zero", ir)
         end
     end
 

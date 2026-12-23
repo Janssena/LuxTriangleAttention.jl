@@ -63,11 +63,12 @@ check_rolled
 
 ```@docs
 SDPA
-use_kernel!
-current_kernel
-list_kernels
-device_kernel_available
+TriMul
 ```
+
+`use_kernel!(SDPA, :flash_mma)` switches the kernel, `current_kernel(SDPA)` shows the selected one and
+`list_kernels(SDPA)` lists them; `TriMul` works the same way. These are KernelDispatch's: see
+[Selecting a kernel](https://janssena.github.io/KernelDispatch.jl/dev/api/#Selecting-a-kernel).
 
 ## Tuning
 

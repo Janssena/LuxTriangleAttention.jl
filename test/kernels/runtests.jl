@@ -1,8 +1,5 @@
-# Mirrors `src/kernels/`: each `<file>.test.jl` tests `src/kernels/<file>.jl`, and each subfolder
-# has its own `runtests.jl`. Backend-agnostic where the concept allows it (`sdpa_op`, `device`);
-# `flash/` and `flash_mma/` need SOME device to launch a `@kernel` at all and use Metal for that
-# today, but what is under test there is the kernel's own math, not Metal's launch machinery —
-# contrast `test/ext/metal/`.
+# Mirrors `src/kernels/`: each `<file>.test.jl` tests `src/kernels/<file>.jl`, and each subfolder (`attention/`, `trimul/`)
+# has its own `runtests.jl`.
 #
 # `<file>.gpu.test.jl` needs the machine's GPU backend (found by `support/backend_gpu.jl`; the tests use only its adapter's names,
 # `test/ext/<backend>/backend.jl`). Everything that traces with Reactant is in `test/ext/reactant/`, and what is specific to one GPU
@@ -18,20 +15,16 @@ selected("device") && @testset verbose = VERBOSE "device" begin
     include("device.test.jl")
 end
 
-selected("sdpa_op"; backend=(:cpu, :reactant)) && @testset verbose = VERBOSE "sdpa_op" begin
-    include("sdpa_op.test.jl")
+@testset verbose = VERBOSE "attention" begin
+    include("attention/runtests.jl")
 end
 
-selected("sdpa_op"; backend=:gpu) && @testset verbose = VERBOSE "sdpa_op, on the GPU" begin
-    include("sdpa_op.gpu.test.jl")
+@testset verbose = VERBOSE "trimul" begin
+    include("trimul/runtests.jl")
 end
 
 selected("verify") && @testset verbose = VERBOSE "verify" begin
     include("verify.test.jl")
-end
-
-selected("stage_args") && @testset verbose = VERBOSE "stage_args" begin
-    include("stage_args.test.jl")
 end
 
 selected("launch"; backend=:gpu) && @testset verbose = VERBOSE "launch" begin
@@ -40,12 +33,4 @@ end
 
 selected("tune") && @testset verbose = VERBOSE "tune" begin
     include("tune.test.jl")
-end
-
-selected("flash"; backend=:gpu) && @testset verbose = VERBOSE "flash" begin
-    include("flash/runtests.jl")
-end
-
-selected("flash_mma"; backend=:gpu) && @testset verbose = VERBOSE "flash_mma" begin
-    include("flash_mma/runtests.jl")
 end
