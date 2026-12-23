@@ -1,5 +1,5 @@
 # The tuning skeleton (`src/kernels/tune.jl`) and what each built-in kernel declares it tunes
-# (`flash/tune.jl`, `flash_mma/tune.jl`), with no device. Measuring a candidate (build, pipeline
+# (`attention/default/tune.jl`, `attention/mma/tune.jl`), with no device. Measuring a candidate (build, pipeline
 # limit, verification, timing) needs one: `test/ext/metal/tune.test.jl`.
 
 using Test, Random, LuxTriangleAttention

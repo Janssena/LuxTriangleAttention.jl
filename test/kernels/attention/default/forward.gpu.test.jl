@@ -1,7 +1,7 @@
-# The launch context of `src/kernels/flash/forward.jl`'s kernels, against KernelDispatch' (the geometry itself
+# The launch context of `src/kernels/attention/default/forward.jl`'s kernels, against KernelDispatch' (the geometry itself
 # is the call's `extent` over the binary's `tile`, `(cld(n, rows), nj, H·B)`), and its 16-bit storage: Float16 and
 # BFloat16 operands against `reference_sdpa` at Float64. The forward's Float32 numerics are covered through the registry
-# by `test/kernels/sdpa_op.test.jl` and, against an independent loop reference, by `flash/backward.test.jl`.
+# by `test/kernels/attention/op.test.jl` and, against an independent loop reference, by `backward.gpu.test.jl`.
 #
 # Metal supplies the backend object a KernelAbstractions context is built from.
 

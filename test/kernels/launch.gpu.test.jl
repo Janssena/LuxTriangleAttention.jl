@@ -2,7 +2,7 @@
 #
 # This is the entry-driven launcher (KernelDispatch' `ext/KernelDispatchMetalExt.jl`), and it is the third way into the same
 # compiled kernel — the other two being the tuner's packed `run_stage!` launches (exercised in
-# `test/kernels/flash/backward.gpu.test.jl`) and the traced `custom_call`
+# `test/kernels/attention/default/backward.gpu.test.jl`) and the traced `custom_call`
 # (`test/ext/reactant/kernel_launch.test.jl`). It is worth its own file because it is
 # the only one that hands the kernel LuxTriangleAttention's own `[hd, H, Nq, Nj, B]` arrays without
 # any conversion, relying entirely on the head stride (`nh = H`) to address them.
@@ -21,7 +21,7 @@ if GPU !== nothing
         T = Float32
         hd, H, N, B = 8, 4, 8, 1
 
-        # The launcher runs whatever `current_kernel()` names, so the built-in kernel has to be compiled
+        # The launcher runs whatever `current_kernel(SDPA)` names, so the built-in kernel has to be compiled
         # for this configuration first. Tuning is idempotent and cached.
         tune_flash_kernel!(N; dim=hd, T)
 

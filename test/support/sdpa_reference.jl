@@ -1,12 +1,12 @@
 # An independent (untiled, one-shot) ground truth for attention, computed without going through
 # `Lux.scaled_dot_product_attention` or any tiled kernel — so a bug shared between the fast paths
 # and their own reference cannot cancel out. Shared by every test that needs `lse`, which
-# `Lux.scaled_dot_product_attention` does not expose: `test/kernels/sdpa_op.test.jl`,
+# `Lux.scaled_dot_product_attention` does not expose: `test/kernels/attention/op.test.jl`,
 # `test/kernels/launch.gpu.test.jl`, `test/ext/reactant/kernel_launch.test.jl`.
 #
 # Not explicitly `include`d by its consumers — like `convert_types` in `test/python/setup.jl`, it
 # relies on `test/runtests.jl` including it before `test/kernels/`, `test/layers/` and `test/ext/`. Kept out of
-# `test/kernels/sdpa_op.test.jl` itself so a standalone re-include of that one file does not silently
+# `test/kernels/attention/op.test.jl` itself so a standalone re-include of that one file does not silently
 # double-define it.
 
 """

@@ -1,8 +1,8 @@
 # Correctness of the device backward (`flash_bwd_dq!`/`flash_bwd_dk!`/`flash_bwd_dv!` in
-# `src/kernels/flash/backward.jl`) against an independent ground truth: Enzyme's reverse-mode
+# `src/kernels/attention/default/backward.jl`) against an independent ground truth: Enzyme's reverse-mode
 # gradient of a plain triple-nested-loop attention, written directly against the KERNEL's own
 # indexing convention (mask `[key, i]`, bias `[key, query, bh]`, no `i` axis on bias — see the layout
-# note on `flash_fwd!` in `src/kernels/flash/forward.jl`) rather than `LuxTriangleAttention`'s
+# note on `flash_fwd!` in `src/kernels/attention/default/forward.jl`) rather than `LuxTriangleAttention`'s
 # layer-level `[hd, H, Nq, Nj, B]` layout. This is deliberately NOT the same code the kernel or
 # `reference_sdpa` is built from, so a shared bug in the tiling logic cannot cancel out in both
 # places.

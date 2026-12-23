@@ -1,6 +1,6 @@
-# Mirrors `src/kernels/flash_mma/`. Metal is the vehicle, as for `flash/`: what is under test is the
+# Mirrors `src/kernels/attention/mma/`. Metal is the vehicle, as for the `:default` kernel's tests: what is under test is the
 # kernel's math. The fragment lane layout it relies on is tested on its own, with the backend, in
-# `test/ext/metal/flash_mma.test.jl`.
+# `test/ext/metal/mma.test.jl`.
 #
 # Shared setup for `forward.gpu.test.jl` and `backward.gpu.test.jl`: the case grid and its operands, how the
 # kernel is run, and the ground truth.
@@ -89,7 +89,7 @@ end
 
 if GPU !== nothing
     LTA_ = LuxTriangleAttention
-    prev = LTA_.current_kernel()
+    prev = current_kernel(SDPA)
     try
         @testset verbose = VERBOSE "forward" begin
             include("forward.gpu.test.jl")
@@ -103,6 +103,6 @@ if GPU !== nothing
             include("tune.gpu.test.jl")
         end
     finally
-        use_kernel!(prev)
+        use_kernel!(SDPA, prev)
     end
 end

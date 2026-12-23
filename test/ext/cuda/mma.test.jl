@@ -1,4 +1,4 @@
-# The tensor-core fragment layout `:flash_mma` depends on (ext/LuxTriangleAttentionCUDAExt/flash_mma.jl).
+# The tensor-core fragment layout `:flash_mma` depends on (ext/LuxTriangleAttentionCUDAExt/mma.jl).
 #
 # NVIDIA documents the `mma.sync` m16n8k16 register layout, but the kernel's in-register softmax mixes rows silently if
 # a hook disagrees with it, so it is pinned here through the very hooks the kernel calls: one warp loads `A` (16×16)

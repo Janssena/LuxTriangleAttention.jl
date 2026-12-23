@@ -1,7 +1,7 @@
 # `TriangleMultiplication(use_kernel=true)` differentiated END TO END by Enzyme on CUDA: the reverse rule of KernelDispatch's
 # Enzyme extension (which accumulates the layer's parameter gradients field by field) calling the staged `TriMul` backward, with
 # Enzyme differentiating the CUDA.jl code around the op (the loss). On Metal this is not possible (Enzyme cannot differentiate
-# Metal.jl code), so there the rule is tested in split mode in `test/kernels/trimul_op.gpu.test.jl`.
+# Metal.jl code), so there the rule is tested in split mode in `test/kernels/trimul/op.gpu.test.jl`.
 #
 # Needs a KernelDispatch whose Enzyme extension has `_accumulate!`; an older one is skipped.
 

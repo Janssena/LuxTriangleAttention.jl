@@ -16,6 +16,7 @@
 
 using Test, Random, Reactant, Enzyme
 import LuxTriangleAttention: Lux, Static.static
+import KernelDispatch
 # Guarded: re-including would reset `mps_client`'s cache, and a SECOND client for the same device
 # fails to load — which returned `nothing` and silently skipped this whole file.
 
@@ -170,37 +171,99 @@ else
             end
         end
 
-        @testset "traced gradient through the kernel is a hard error" begin
-            # Enzyme cannot differentiate the kernel's custom call under Reactant yet. Rather than
-            # quietly run the materialising default attention in the differentiated program, the
-            # traced call refuses (`traced_autodiff`); the kernel-free build still differentiates,
-            # and a forward-only program keeps the custom call.
-            T = Float32
-            C, hd, H, N, S, B = 24, 8, 4, 9, 5, 1
-            LuxTriangleAttention.tune_flash_kernel!(N; dim=hd, T)
-            rng = Random.Xoshiro(3)
-            lk = Attention(C, hd, H; use_kernel=static(true))
-            lh = Attention(C, hd, H; use_kernel=static(false))
-            ps, st = Lux.setup(rng, lh)
-            x, bias, mask = randn(rng, T, C, N, S, B), randn(rng, T, H, N, N, B), _holes(N, S, B)
-            dev = Reactant.to_rarray
-            xd, bd, md, psd, std = dev(x), dev(bias), dev(mask), dev(ps), dev(st)
-            loss(l, x, b, m, p, s) = sum(abs2, first(l(x, b, m, p, s)))
-            g(l, x, b, m, p, s) = Enzyme.gradient(Enzyme.Reverse, loss, Enzyme.Const(l), x, Enzyme.Const(b),
-                                                  Enzyme.Const(m), p, Enzyme.Const(s))
+        # Traced gradients through the kernel. Reactant's own compiler refuses them (Enzyme-JAX cannot differentiate a
+        # custom call); `KernelDispatch.Experimental.@compile` differentiates each kernel call by the op's own `backward`.
+        ncalls(text) = length(collect(eachmatch(Regex(TRACED_CALL_TARGET), text)))
+        dev = Reactant.to_rarray
+        to(T, a) = a isa AbstractArray{Float32} ? T.(a) : a isa NamedTuple ? Lux.fmap(x -> to(T, x), a) : a
+
+        function on_host(f)
+            Reactant.set_default_backend(Reactant.XLA.client("cpu"))
+            try
+                return f()
+            finally
+                Reactant.set_default_backend(_MPS_ATT)
+            end
+        end
+
+        # The traced reverse of `loss(lk, args...)` through the kernel, with the arguments at positions `active` (of
+        # `args`) differentiated and the data in `T`:
+        #   * without `Experimental.@compile` (Reactant's own `compile`) it throws, naming `Experimental.@compile`;
+        #   * with it, it compiles, runs and matches the host: the same program in Float32 on Reactant's CPU client, where
+        #     `SDPA` takes its `host` path (plain XLA, differentiated by Enzyme). (Enzyme on plain CPU arrays cannot
+        #     differentiate LuxLib's attention: illegal type analysis.)
+        function traced_reverse(loss, lk, args, active, T; tol, check_ir=false)
+            wrap(a) = ntuple(i -> i in active ? a[i] : Enzyme.Const(a[i]), length(a))
+            g(l, a...) = Enzyme.gradient(Enzyme.Reverse, loss, Enzyme.Const(l), wrap(a)...)
+            d = map(dev ∘ Base.Fix1(to, T), args)
+
             err = try
-                Reactant.@compile g(lk, xd, bd, md, psd, std)
+                Reactant.compile(g, (lk, d...))
                 nothing
             catch e
                 e
             end
             @test err !== nothing
-            @test occursin("cannot be differentiated under Reactant", sprint(showerror, err))
-            @test !LuxTriangleAttention.KERNEL_IN_TRACED_AUTODIFF[]
-            gh = @jit g(lh, xd, bd, md, psd, std)                # the kernel-free build is fine
-            @test all(isfinite, Array(gh[2]))
-            f(l, x, b, m, p, s) = first(l(x, b, m, p, s))
-            @test occursin("stablehlo.custom_call", repr(Reactant.@code_hlo optimize = false f(lk, xd, bd, md, psd, std)))
+            @test err !== nothing && occursin("cannot be differentiated under Reactant", sprint(showerror, err))
+            @test err !== nothing && occursin("Experimental.@compile", sprint(showerror, err))
+
+            gk = (KernelDispatch.Experimental.@compile g(lk, d...))(lk, d...)
+            gh = on_host() do
+                h = map(dev, args)
+                Reactant.compile(g, (lk, h...))(lk, h...)
+            end
+            # A leaf whose gradient vanishes analytically (the triangle bias projection's own bias: softmax ignores a
+            # per-head shift) is held to its argument's scale, not to its own rounding-noise norm.
+            l2(x) = sqrt(sum(abs2, Float64.(x)))
+            for i in active
+                ka, ha = Array.(Reactant.Functors.fleaves(gk[i + 1])), Array.(Reactant.Functors.fleaves(gh[i + 1]))
+                scale = sqrt(sum(l2.(ha) .^ 2))
+                for (a, b) in zip(ka, ha)
+                    @test all(isfinite, a)
+                    @test l2(a .- b) <= tol * max(l2(b), 1e-2 * scale)
+                end
+            end
+            if check_ir                                  # the backward's kernels are in the program, not only the forward's
+                text = KernelDispatch.Experimental.code_autodiff(g, lk, d...)
+                fwd = repr(Reactant.@code_hlo optimize = false loss(lk, d...))
+                @test !occursin("KDStandIn_", text)
+                @test ncalls(text) > ncalls(fwd) > 0
+            end
+        end
+
+        prev_kernel = current_kernel(SDPA)
+        try
+            @testset "traced gradient on :$kernel, $T" for kernel in (:default, :flash_mma), T in (Float32, Float16)
+                hd = kernel === :flash_mma ? 16 : 8             # :flash_mma's matrix units take head dimension 16
+                C, H, N, S, B = 24, 2, 12, 5, 1
+                LuxTriangleAttention.tune_flash_kernel!(N; dim=hd, T)
+                kernel === :flash_mma && LuxTriangleAttention.tune_flash_mma!(N; dim=hd, T)
+                use_kernel!(SDPA, kernel)
+                Tc = kernel === :flash_mma ?
+                    something(LuxTriangleAttention.mma_compute_type(LuxTriangleAttention.mma_backend(), T), T) : T
+                tol = Tc === Float32 ? 1e-4 : 2e-2
+                rng = Random.Xoshiro(5)
+
+                @testset "Attention, MSA row with a dead row" begin
+                    lk = Attention(C, hd, H; use_kernel=static(true))
+                    ps, st = Lux.setup(rng, lk)
+                    mask = _holes(N, S, B)
+                    mask[:, 2, 1] .= false                           # every key of row 2 masked
+                    args = (randn(rng, Float32, C, N, S, B), randn(rng, Float32, H, N, N, B), mask, ps, st)
+                    loss(l, x, b, m, p, s) = sum(abs2, first(l(x, b, m, p, s)))
+                    traced_reverse(loss, lk, args, (1, 4), T; tol, check_ir=T === Float32)
+                end
+
+                @testset "TriangleAttention, $(starting ? "starting" : "ending")" for starting in (true, false)
+                    lk = TriangleAttention(C, hd, H; is_starting=starting, use_kernel=static(true))
+                    ps, st = Lux.setup(rng, lk)
+                    args = (randn(rng, Float32, C, N, N, B), _holes(N, N, B), ps, st)
+                    loss(l, x, m, p, s) = sum(abs2, first(l(x, m, p, s)))
+                    traced_reverse(loss, lk, args, (1, 3), T; tol)   # ps carries dbias, from the pair rep
+                end
+            end
+        finally
+            use_kernel!(SDPA, prev_kernel)
         end
     finally
         Reactant.set_default_backend(_PREV_BACKEND_ATT)

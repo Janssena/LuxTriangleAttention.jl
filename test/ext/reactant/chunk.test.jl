@@ -68,64 +68,84 @@ using Reactant, Enzyme
         @test !LuxTriangleAttention.check_rolled(mod_ref)
         @test nexp(mod_ref) == 1
 
-        # nchunks = 4, at the default unroll threshold; nchunks = 2 is under it. Both must stay
-        # rolled once the threshold is dropped, so this also pins the threshold's meaning.
-        old_thr = Reactant.Compiler.WHILE_UNROLL_THRESHOLD[]
-        try
-            Reactant.Compiler.WHILE_UNROLL_THRESHOLD[] = 0
-            for cs in (2, 4)
-                l = Attention(chn, head_dim, num_heads; bias_layout=:qk, chunk_size=cs)
-                mod = @code_hlo compile_options = opts f(l, x_d, ps_d, st_d)
-                @test LuxTriangleAttention.check_rolled(mod)
-                @test nexp(mod) == 1
-            end
-
-            # Without the options the `while` is gone — the state that made chunking a no-op.
-            l = Attention(chn, head_dim, num_heads; bias_layout=:qk, chunk_size=4)
-            @test !LuxTriangleAttention.check_rolled(@code_hlo f(l, x_d, ps_d, st_d))
-        finally
-            Reactant.Compiler.WHILE_UNROLL_THRESHOLD[] = old_thr
+        # nchunks = 4 and 2, both within Reactant's default unroll threshold (4): the options alone (no global) must keep
+        # them rolled. The test means that only while the threshold is not 0.
+        @test Reactant.Compiler.WHILE_UNROLL_THRESHOLD[] >= 4
+        for cs in (2, 4)
+            l = Attention(chn, head_dim, num_heads; bias_layout=:qk, chunk_size=cs)
+            mod = @code_hlo compile_options = opts f(l, x_d, ps_d, st_d)
+            @test LuxTriangleAttention.check_rolled(mod)
+            @test nexp(mod) == 1
         end
+
+        # Without the options the `while` is gone — the state that made chunking a no-op.
+        l = Attention(chn, head_dim, num_heads; bias_layout=:qk, chunk_size=4)
+        @test !LuxTriangleAttention.check_rolled(@code_hlo f(l, x_d, ps_d, st_d))
+
+        # A caller's own exclusions are added to ours, not put in their place.
+        ex = LuxTriangleAttention.chunked_compile_options(; excluded_passes=["some_pass"]).excluded_passes
+        @test ["greedy_while_loop_batch_fission", "enzyme_hlo_unroll", "some_pass"] ⊆ ex
     end
 
-    # The point of rolling is to bound the REVERSE, so the reverse has to compile and agree with the
-    # unchunked gradient. It did not before `_sdpa_enzyme_safe`: Enzyme's reverse of `NNlib.softmax`'s
-    # max-reduce inside a `stablehlo.while` fails MLIR verification.
+    # The point of rolling is to bound the REVERSE, so the reverse has to compile, STAY rolled and agree with the unchunked
+    # gradient in every leaf. `chunked_compile_options` excludes `enzyme_hlo_unroll`, without which Reactant 0.2.299 (at its
+    # default `WHILE_UNROLL_THRESHOLD[]`) unrolls the reverse at every chunk count: same numbers, no memory bound.
+    # The reverse works only because the rolled path routes through `_sdpa_enzyme_safe` (see chunk.jl): with LuxLib's own
+    # softmax, Enzyme's reverse of the max-reduce inside a `stablehlo.while` fails MLIR verification.
     @testset "rolled reverse matches unchunked" begin
-        vz = randn(rng, T, chn, N, N, B)
-        loss(l, x, m, ps, st, v) = sum(first(l(x, nothing, m, ps, st)) .* v)
-        gfn(l, x, m, ps, st, v) = Enzyme.gradient(
-            Reverse, loss, Const(l), x, Const(m), ps, Const(st), Const(v))
+        vz = dev(randn(rng, T, chn, N, N, B))
+        opts = LuxTriangleAttention.chunked_compile_options()
+        nexp(mod) = count(_ -> true, eachmatch(r"stablehlo\.exponential", string(mod)))
+        l2(a) = sqrt(sum(abs2, Float64.(a)))
 
-        l_ref = Attention(chn, head_dim, num_heads; bias_layout=:qk)
-        ps, st = Lux.setup(rng, l_ref) |> convert_types(T)
-        x_d, m_d, ps_d, st_d, v_d = dev(x), dev(mask), dev(ps), dev(st), dev(vz)
+        # `g(l, args...)`, for the unchunked layer `l_ref` and `mk(cs)` at chunk sizes 1, 2, 4 (nchunks 8, 4, 2):
+        #   * the gradient module is rolled, and its softmax count does not grow with nchunks (an unrolled reverse repeats
+        #     the softmax per chunk);
+        #   * every leaf of the arguments at `active` matches the unchunked gradient. A leaf whose gradient vanishes
+        #     analytically (TriangleAttention's bias projection bias: softmax ignores a per-head shift) is held to its
+        #     argument's scale, not to its own rounding noise.
+        # nchunks = 2 aborted on older Reactant ("update rank does not match operand rank: 6 vs 5", an `LLVM ERROR` that
+        # takes the test process down); it compiles and matches from 0.2.299.
+        function check_reverse(g, l_ref, mk, args, active)
+            g_ref = (@compile g(l_ref, args...))(l_ref, args...)
+            exps = Int[]
+            for cs in (1, 2, 4)
+                l = mk(cs)
+                mod = @code_hlo compile_options = opts g(l, args...)
+                @test LuxTriangleAttention.check_rolled(mod)
+                push!(exps, nexp(mod))
+                gc = (@compile compile_options = opts g(l, args...))(l, args...)
+                for i in active
+                    ka, ra = Array.(Reactant.Functors.fleaves(gc[i])), Array.(Reactant.Functors.fleaves(g_ref[i]))
+                    scale = sqrt(sum(l2.(ra) .^ 2))
+                    for (a, b) in zip(ka, ra)
+                        @test all(isfinite, a)
+                        @test l2(a .- b) <= 1e-4 * max(l2(b), 1e-2 * scale)
+                    end
+                end
+            end
+            @test allequal(exps)
+        end
 
-        cg_ref = @compile gfn(l_ref, x_d, m_d, ps_d, st_d, v_d)
-        g_ref = Array(cg_ref(l_ref, x_d, m_d, ps_d, st_d, v_d)[2])
+        @test Reactant.Compiler.WHILE_UNROLL_THRESHOLD[] >= 4          # the options alone keep the reverse rolled
 
-        old_thr = Reactant.Compiler.WHILE_UNROLL_THRESHOLD[]
-        try
-            Reactant.Compiler.WHILE_UNROLL_THRESHOLD[] = 0
-            opts = LuxTriangleAttention.chunked_compile_options()
-            # This works only because the rolled path routes through the extension's `_sdpa_enzyme_safe`
-            # shadow of LuxLib's ReactantExt SDPA, whose softmax max is `ignore_derivatives`-wrapped.
-            # With LuxLib's own softmax the reverse fails MLIR verification outright.
-            l = Attention(chn, head_dim, num_heads; bias_layout=:qk, chunk_size=2)
-            cg = @compile compile_options = opts gfn(l, x_d, m_d, ps_d, st_d, v_d)
-            g = Array(cg(l, x_d, m_d, ps_d, st_d, v_d)[2])
-            @test all(isfinite, g)
-            @test g ≈ g_ref rtol = 1e-4
+        @testset "Attention, mask + bias (bias differentiated)" begin
+            l_ref = Attention(chn, head_dim, num_heads; bias_layout=:qk)
+            ps, st = Lux.setup(rng, l_ref) |> convert_types(T)
+            loss(l, x, b, m, ps, st, v) = sum(first(l(x, b, m, ps, st)) .* v)
+            g(l, x, b, m, ps, st, v) = Enzyme.gradient(
+                Reverse, loss, Const(l), x, b, Const(m), ps, Const(st), Const(v))
+            mk(cs) = Attention(chn, head_dim, num_heads; bias_layout=:qk, chunk_size=cs)
+            check_reverse(g, l_ref, mk, (dev(x), dev(bias), dev(mask), dev(ps), dev(st), vz), (2, 3, 5))
+        end
 
-            # NOT tested here, and known broken: chunk_size=4 (nchunks=2) aborts the reverse with
-            # "update rank does not match operand rank: 6 vs 5" on the chunk write's
-            # `dynamic_update_slice`. It is an `LLVM ERROR` abort, not a Julia exception, so it
-            # cannot be wrapped in `@test_broken` — it would take the whole test process down.
-            # nchunks-dependent, so it is not the softmax: the forward is fine at both chunk sizes
-            # and the reverse is fine at nchunks=4. Unresolved — do not assume a given chunk count
-            # differentiates until it has been tried.
-        finally
-            Reactant.Compiler.WHILE_UNROLL_THRESHOLD[] = old_thr
+        @testset "TriangleAttention, $(starting ? "starting" : "ending")" for starting in (true, false)
+            l_ref = TriangleAttention(chn, head_dim, num_heads; is_starting=starting)
+            ps, st = Lux.setup(rng, l_ref) |> convert_types(T)
+            loss(l, x, m, ps, st, v) = sum(first(l(x, m, ps, st)) .* v)
+            g(l, x, m, ps, st, v) = Enzyme.gradient(Reverse, loss, Const(l), x, Const(m), ps, Const(st), Const(v))
+            mk(cs) = TriangleAttention(chn, head_dim, num_heads; is_starting=starting, chunk_size=cs)
+            check_reverse(g, l_ref, mk, (dev(x), dev(mask), dev(ps), dev(st), vz), (2, 4))   # ps carries dbias
         end
     end
 

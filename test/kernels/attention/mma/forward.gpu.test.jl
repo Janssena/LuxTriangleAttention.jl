@@ -1,5 +1,5 @@
-# The forward of `src/kernels/flash_mma/forward.jl`. The kernel is run through its KernelDispatch method
-# directly (see `flash_mma/runtests.jl`, which also holds the shared setup), against
+# The forward of `src/kernels/attention/mma/forward.jl`. The kernel is run through its KernelDispatch method
+# directly (see `mma/runtests.jl`, which also holds the shared setup), against
 # `reference_sdpa`: untiled, independent of every kernel. Float16 is compared against it at Float64 on
 # the same (upcast) values (likewise BFloat16), so only the kernel's own rounding is measured.
 
@@ -21,19 +21,19 @@
     @test relL2_mma(vec(Array(lse))[fin], vec(ref_lse)[fin]) < tol_fwd(T)
 end
 
-# `use_kernel!(:flash_mma)` must reach this kernel: through the registry the result is the one the
+# `use_kernel!(SDPA, :flash_mma)` must reach this kernel: through the registry the result is the one the
 # direct call gave, bit for bit. (`:default` computes the same quantity to a different rounding, so a
 # selection that did nothing cannot pass.)
 @testset "selection routes to the kernel" begin
     T, shape = first(MMA_TYPES), (32, 2, 37, 5, 2)      # Float32 where the device runs it on its matrix units
     c = mma_case(T, shape, true, true)
     o, lse = mma_forward(c, T, shape)
-    use_kernel!(:flash_mma)
-    @test LTA_.current_kernel() === :flash_mma
+    use_kernel!(SDPA, :flash_mma)
+    @test current_kernel(SDPA) === :flash_mma
     o2, lse2 = LTA_.SDPA()(c.d(c.q), c.d(c.k), c.d(c.v), c.d(c.mask), c.d(c.bias))
     @test isequal(Array(o2), Array(o))
     @test isequal(Array(lse2), Array(lse))
-    use_kernel!(:default)
+    use_kernel!(SDPA, :default)
     od, _ = LTA_.SDPA()(c.d(c.q), c.d(c.k), c.d(c.v), c.d(c.mask), c.d(c.bias))
     @test !isequal(Array(od), Array(o))     # the other kernel really is a different computation
 end
@@ -54,7 +54,7 @@ end
 end
 
 # KernelDispatch builds a `ka` binary's launch context from a geometry probe; it must be exactly the context
-# `:flash_mma`'s own kernels get from KernelAbstractions (see `flash/forward.test.jl`).
+# `:flash_mma`'s own kernels get from KernelAbstractions (see `attention/default/forward.gpu.test.jl`).
 @testset "launch context: KernelDispatch' probe == the kernel's own" begin
     KA = LuxTriangleAttention.KernelAbstractions
     tag = backend_tag()

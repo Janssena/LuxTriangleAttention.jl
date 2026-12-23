@@ -28,7 +28,7 @@ end
     @test occursin(r"^[0-9a-z]+$", tag)         # base-36, see its docstring
     @test LuxTriangleAttention.kernel_source_tag() == tag   # stable within one process
 
-    # Computed once at precompile time over `flash/forward.jl` and `flash/backward.jl`; changing
+    # Computed once at precompile time over `attention/default/forward.jl` and `attention/default/backward.jl`; changing
     # either changes the tag, which is the entire reason it exists — see its docstring for the
     # stale-binary bug this catches. Not re-derived here (would just re-hash the same files), only
     # pinned as non-trivial: the source files are non-empty, so this is not the hash of nothing.

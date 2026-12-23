@@ -1,4 +1,4 @@
-# The fragment lane layout `:flash_mma`'s in-register softmax depends on (ext/LuxTriangleAttentionMetalExt/flash_mma.jl).
+# The fragment lane layout `:flash_mma`'s in-register softmax depends on (ext/LuxTriangleAttentionMetalExt/mma.jl).
 #
 # Apple does not document which entries of an 8×8 `simdgroup_matrix` each lane holds; the kernel
 # relies on the layout measured on an M1 Pro (and used by MLX): two adjacent entries of one row per

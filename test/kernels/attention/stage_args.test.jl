@@ -1,4 +1,4 @@
-# The one place every built-in binary's argument list is written (`src/kernels/stage_args.jl`),
+# The one place every built-in binary's argument list is written (`src/kernels/attention/stage_args.jl`),
 # pinned symbolically: every role and scalar bound to its own name, so a test failure reads as the
 # list itself. No device. `docs/custom-kernels.md` §2 prints the same lists. The types and shapes they bind to are checked by
 # KernelDispatch' signature check at every launch.

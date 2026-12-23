@@ -1,5 +1,5 @@
-# The backward of `src/kernels/flash_mma/backward.jl` (`:dkv` and `:dq`), run through its KernelDispatch
-# method directly (shared setup in `flash_mma/runtests.jl`) on the `o` and `lse` its own forward
+# The backward of `src/kernels/attention/mma/backward.jl` (`:dkv` and `:dq`), run through its KernelDispatch
+# method directly (shared setup in `mma/runtests.jl`) on the `o` and `lse` its own forward
 # wrote, against Enzyme's reverse-mode gradient of LuxLib's `scaled_dot_product_attention`
 # (`mma_reference_grads`). Float16 is compared against the Float64 gradient of the same (upcast)
 # values, so only the kernel's own rounding is measured.

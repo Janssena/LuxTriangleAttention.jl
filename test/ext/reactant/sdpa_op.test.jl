@@ -1,5 +1,5 @@
 # `SDPA` and the chunked SDPA traced by Reactant (its default, CPU client), against the same Float32 paths run natively on the
-# host: `test/kernels/sdpa_op.test.jl`. A CPU client means `backend_of` answers `CPUBackend`, so `SDPA()` traces to exactly
+# host: `test/kernels/attention/op.test.jl`. A CPU client means `backend_of` answers `CPUBackend`, so `SDPA()` traces to exactly
 # `_sdpa_default`; the kernels in a trace are `kernel_launch.test.jl`.
 
 using Reactant

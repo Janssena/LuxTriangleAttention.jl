@@ -13,13 +13,13 @@ relL2_k(a, b) = sqrt(sum(abs2, Float64.(a) .- Float64.(b)) / sum(abs2, Float64.(
 
 # Switching the kernel takes effect from the next top-level expression; `invokelatest` runs `f` after the switch.
 function with_attention_kernel(f, kernel, n, hd, ::Type{T}) where {T}
-    prev = LuxTriangleAttention.current_kernel()
+    prev = current_kernel(SDPA)
     try
-        use_kernel!(kernel)
+        use_kernel!(SDPA, kernel)
         kernel === :default ? tune_flash_kernel!(n; dim=hd, T) : tune_flash_mma!(n; dim=hd, T)
         return Base.invokelatest(f)
     finally
-        use_kernel!(prev)
+        use_kernel!(SDPA, prev)
     end
 end
 
