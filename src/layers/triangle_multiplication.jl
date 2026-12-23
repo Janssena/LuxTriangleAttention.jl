@@ -76,7 +76,7 @@ end
 (m::TriangleMultiplication)(x::AbstractArray, mask, ps, st) = _trimul(m.use_kernel, m, x, mask, ps, st)
 
 # `use_kernel` routes by type: the op (its kernel on a device, this layer's forward on the host) or the plain forward.
-_trimul(::True, m, x, mask, ps, st) = TriMul()(m, x, mask, ps, st)
+_trimul(::True, m, x, mask, ps, st) = (TriMul()(m, x, mask, ps, st), st)
 _trimul(::False, m, x, mask, ps, st) = _trimul_layer(m, x, mask, ps, st)
 
 function _trimul_layer(m::TriangleMultiplication, x::AbstractArray, mask, ps, st)
