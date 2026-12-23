@@ -3,6 +3,103 @@
 All notable changes to LuxTriangleAttention.jl. Format loosely follows
 [Keep a Changelog](https://keepachangelog.com/).
 
+## [Unreleased]
+
+### Changed
+
+- **Breaking: KernelDispatch 0.3 is required** (was 0.2). Besides `KernelDispatch.Experimental.@compile`, it stops
+  exporting `run_binary`, `prepare_launch`, `time_binary`, `backend_of`, `selected_kernel` and `register_kernel!`
+  (import them or qualify them, as this package does) and asks for a zero-filled traced output with
+  `"bytes_to_zero"`, so Metal's jax-mps plugin has to know that key: one that does not ignores it silently, and
+  `dbias` comes out wrong once a buffer is reused.
+- **LuxLib 1.16 is required (new direct dependency).** From 1.16 LuxLib delegates attention to NNlib, which Reactant can differentiate inside a rolled loop; 1.15.x fails with "operand #0 does not dominate this use" for any `Lux.scaled_dot_product_attention` in a loop. No Lux release requires 1.16 yet, so the bound is declared here.
+- **`chunked_compile_options()` keeps the reverse rolled too; no global threshold to set.** It now also excludes the
+  `enzyme_hlo_unroll` pass, which at Reactant's default `WHILE_UNROLL_THRESHOLD[]` (4) unrolled the reverse of the
+  rolled chunk loop at every chunk count, keeping the numbers and losing the memory bound. Setting
+  `Reactant.Compiler.WHILE_UNROLL_THRESHOLD[] = 0` is no longer needed, and the warning about it is gone. The fallback
+  for Reactant older than 0.2.278 is removed (compat already requires 0.2.279).
+- **Breaking: the `TriMul` op returns the output alone.** `TriMul()(layer, x, mask, ps, st)` returns `y`, not `(y, st)`
+  (the layer's forward never changed its state), and `KernelDispatch.backward(TriMul(), kernel, args, out, dout)` takes
+  the cotangent `dout` itself, not `(dout, nothing)`. An op traced in a gradient must return arrays. The layer's own
+  call is unchanged.
+- **Breaking: kernel selection is KernelDispatch's, re-exported.** `use_kernel!`, `current_kernel` and `list_kernels`
+  are now KernelDispatch's own functions, which take the op: `use_kernel!(SDPA, :flash_mma)`, `current_kernel(SDPA)`,
+  `list_kernels(SDPA)`. The attention-only shortcuts `use_kernel!(name)`, `current_kernel()` and `list_kernels()` are
+  gone: they clashed with KernelDispatch's exports (`using LuxTriangleAttention, KernelDispatch` left `use_kernel!`
+  undefined), and with a second op they would not say which op a name belongs to.
+- **The generic device tools moved to KernelDispatch** (0.2.2): `to_device`, `device_caps`/`DeviceCaps` and `release!`
+  are now `KernelDispatch.to_device` etc., with their Metal and CUDA methods in KernelDispatch's own extensions. This
+  package's `LTA.release!` (public) and `LTA.device_kernel_available` (exported) are gone; use `KernelDispatch.release!`
+  and `KernelDispatch.device_available`. `trimul_tunables` and `trimul_contraction_type` stay here.
+
+### Added
+
+- **A warning when Julia reuses a stale build of the compile-time preferences.** Julia's precompile cache is keyed on the
+  preferences that are *set*, so switching `LocalPreferences.toml` between single-key settings (say `deterministic_dbias` to
+  `output_residual`) could load the earlier build without recompiling. `__init__` now compares the compiled
+  `deterministic_dbias`, `scale_in_scores` and `output_residual` with the current values and warns; set all three keys
+  explicitly to avoid it. `test/variants.jl` runs a test selection once per setting (`julia --project=test test/variants.jl`;
+  `LTA_VARIANT_TESTS` picks the tests).
+- **`TriMul`'s `:functional` kernel (`TriMulFunctional`), for Reactant.** `:default`'s stages run once over all tokens,
+  every result in a buffer of its own, so it can be traced: `use_kernel!(TriMul, :functional)` puts kernels in a traced
+  forward, and with `KernelDispatch.Experimental.@compile` in a traced gradient (Float32). Eagerly it gives `:default`'s
+  numbers but holds the whole `[N²·B, 4H]` projection. On Metal the default kernel hands over to it under a trace (jax-mps
+  cannot trace `:default`'s in-place workspaces), with an `@info`; elsewhere it is selected explicitly.
+- **`nblocks` tunable for `TriMul`'s `:functional` kernel** (opt-in; `set_trimul_tunables!(; nblocks=64)`, default 1 = off).
+  Under a Reactant trace the forward runs in `nblocks` blocks of tokens (the smallest divisor of `N²·B` that is at least
+  `nblocks`) in two rolled `stablehlo.while` loops, with the contraction between them; compile with
+  `chunked_compile_options()` and test with `check_rolled`. It does not change what a forward-only (inference) block
+  peaks at, where attention and the Transition set the peak, but on Metal (jax-mps) it lowers the peak of a *gradient*:
+  by 31 % for one pair-stack block at N = 512 and by 34 % for two (71.4 to 49.4 and 127.6 to 83.6 units of `N²·C·4`
+  bytes), for 5-10 % more time. The backward is unchanged. Blocks bound memory on jax-mps only from about 64 of them
+  (it evaluates 64 loop iterations at a time). Measured on Metal only; see `docs/FEATURE_trimul_chunking.md`.
+- **Traced gradients through the attention kernels.** `KernelDispatch.Experimental.@compile` (KernelDispatch 0.3)
+  compiles an Enzyme gradient through `Attention`/`TriangleAttention(use_kernel=true)` under Reactant: each `SDPA` call
+  is differentiated by its own `backward`, so both `:default` and `:flash_mma` run fused forward and backward kernels in
+  the compiled program. Reactant's own `@compile` still refuses such a gradient. Tested on Metal (jax-mps) against the
+  kernel-free layer, Float32 and Float16; see the [Reactant tutorial](docs/src/tutorials/3-reactant.md).
+- **`output_residual` preference for `:flash_mma`** (opt-in, 16-bit storage): the forward also stores the part of its Float32 output that rounding to the storage type dropped,
+  and the backward computes `δ = Σ dO·o` from the unrounded output. With `scale_in_scores`, BFloat16 gradients of `q`, `k` and the bias reach the rounding floor on
+  Apple M1 Pro (error 1.2-2.9× the floor before). The op's forward then returns `(o, lse, e)`; the backward accepts the pair or the triple. Costs an output-sized tensor.
+- **`scale_in_scores` preference for `:flash_mma`** (on by default; `false` restores the old kernel): applies `scale·log2e` to the scores in Float32 instead of to `q` before the rounding to
+  the storage type, removing a second rounding of `q`. On Apple M1 Pro the 16-bit gradient errors (against the rounding floor) fall by 20-40 % in the
+  median (`dv` 0.63×, `dk` and `dbias` 0.74×, `dq` 0.78×); BFloat16 `dv` reaches the floor. On an NVIDIA A40 the speed is unchanged (within the 1 % run-to-run noise) and the errors fall by the same amount, so it is the default; this changes the last bits of every `:flash_mma` result and recompiles the kernels. See `docs/src/preferences.md`.
+- **Deterministic `dbias` for `:flash_mma`** (opt-in: `set_preferences!(LuxTriangleAttention, "deterministic_dbias" => true)`).
+  The bias gradient was summed over the outer axis with float atomics, so two runs of one call differed in the last bits. Each
+  outer slice now stores its own partial and the op sums them in a fixed order, so repeated calls are bit-identical, at the cost of
+  a Float32 `Nq²·Nouter·H·B` workspace (refused above 8 GiB). Default off; `:default` is unchanged. See
+  `docs/cuda_kernel_speed_improvements.md`.
+- **A kernel for `TriangleMultiplication`** (`TriangleMultiplication(...; use_kernel=true)`): the `TriMul` KernelDispatch
+  op and its `:default` kernel (`TriMulBlocked`, `src/kernels/trimul/`), after TurboPairFormer's three-stage design (arXiv 2610.05854,
+  App. J). The matrix products stay vendor GEMMs (MPS, cuBLAS); the LayerNorms, gates and mask around them are fused
+  KernelAbstractions kernels, run over blocks of tokens so the `[N²·B, 4H]` projection never exists whole, with the
+  workspaces freed as the forward goes. On an Apple M1 Pro at AlphaFold3's sizes (C = H = 128, Float32, mask) it
+  takes about 5× less peak device memory than the plain eager layer (576 MB against 3.2 GB at N=512) and is about
+  1.7–2.4× faster (N = 256–1024); see `docs/done/FEATURE_trimul_kernel.md`.
+  - Backend-agnostic: the same kernels run on Metal and CUDA. A backend sets its tile and block sizes
+    (`trimul_tunables`) and frees workspaces early (KernelDispatch's `release!`).
+  - Covers sigmoid gates in every parameter layout (`fused`, `fused_glu`, `use_bias`, `layer_norm_bias`) and a
+    `[N, N, B]`, `[N, N]` or absent mask. Anything else (non-sigmoid gates, mixed precision) runs the plain forward,
+    with a note logged once; host arrays always do.
+  - A backward (`KernelDispatch.backward`, which KernelDispatch's Enzyme rule calls): it recomputes the forward's
+    intermediates block by block, uses block-summed GEMMs for the weight gradients and per-group partial sums for the
+    LayerNorm parameters (deterministic, no atomics). Float32, every parameter layout; peak memory about 7 units of N²·C·4 B.
+  - 16-bit data (Float16, BFloat16) in every contraction mode (`HalfSafe`, `Folded`), with Float32 arithmetic inside the
+    kernels; `trimul_contraction_type(backend, T, mode)` says what the contraction runs in (Metal widens to Float32: its
+    16-bit batched product is 7× slower). The backward is Float32 only.
+  - Under a Reactant trace `use_kernel=true` traces the layer's own forward (the kernel's in-place workspaces cannot be
+    traced); on Metal `:functional` takes over instead, see below.
+  - `set_trimul_tunables!` overrides `trimul_tunables` for a process (for tuning); `test/bench/kernels/trimul_tune.bench.jl`
+    sweeps them, and `docs/cuda_trimul_runbook.md` lists what to run on a CUDA machine.
+  - The memory benchmark measures ONE pass for Julia GPU methods (a warm-up, a GC, then the polled pass); it used to
+    count four passes' garbage.
+
+### Changed
+
+- `TriangleMultiplication` has a third type parameter and field, `use_kernel` (a `StaticBool`). The two-argument
+  constructor `TriangleMultiplication(layer_norm, core)` still builds one without the kernel.
+- `LinearAlgebra` is now a direct dependency.
+
 ## [0.5.0] — 2026-10-27
 
 The half-precision release. `Float16` and `BFloat16` now run through the layers and the fused kernels without
@@ -98,7 +195,7 @@ is a breaking release for anyone who registered their own kernels or relied on t
     a launch binding another storage type or a 64-bit size is refused naming the argument. The built-in binaries
     carry their `signature`, and `_sdpa_prep` converts `k`, `v` (and the backward's `dO`) to `q`'s storage type,
     as it already did the bias, so mixed-precision operands run instead of being refused;
-  - `stage_args(kernel, Val(stage), roles, scalars)` (`src/kernels/stage_args.jl`) builds every launch of a
+  - `stage_args(kernel, Val(stage), roles, scalars)` (`src/kernels/attention/stage_args.jl`) builds every launch of a
     built-in binary — the op's `forward`/`backward` and the tuner's candidates alike — so what is verified and
     timed is bound exactly as what is called;
   - the builtins are compiled with `KernelDispatch.ka_compile`; launches pass `extent=(Nq, Nj, H·B)` and each
