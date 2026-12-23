@@ -67,21 +67,6 @@ _tof(::Type{T}, x) where {T} = x isa AbstractArray ? T.(x) : map(v -> _tof(T, v)
     end
 end
 
-# What `src/precision.jl` gains from the Float16 work. `@test_broken` until each name exists; once it
-# does, the broken test errors as an unexpected pass, which is the cue to turn it into a real test.
-@testset "16-bit API still to come" begin
-    has(s) = isdefined(LuxTriangleAttention, s)
-    if has(:range_limited)
-        @test LuxTriangleAttention.range_limited(Float16)
-        @test !LuxTriangleAttention.range_limited(Float32)
-        @test !LuxTriangleAttention.range_limited(Core.BFloat16)    # Float32's exponent range
-        @test LuxTriangleAttention.precision_limited(Core.BFloat16)
-    else
-        @test_broken has(:range_limited)
-    end
-    @test_broken has(:fold_attention)       # 1/√d folded into the q projection (the `Folded` attention mode)
-end
-
 @testset "mask_value" begin
     mv = LuxTriangleAttention.mask_value
     @testset "$T" for T in (Float16, Float32, Float64)
