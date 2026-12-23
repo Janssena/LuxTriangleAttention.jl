@@ -1,16 +1,16 @@
-# A second flash-attention kernel, `:flash_mma`: the same algorithm as `flash/` (online softmax,
+# A second flash-attention kernel, `:flash_mma`: the same algorithm as `attention/default/forward.jl` (online softmax,
 # Float32 accumulation, base-2 scores, the same residuals), with every matrix product on the GPU's
 # matrix units — 8×8 `simdgroup_matrix` multiply-accumulates on Metal, `mma.sync` tensor-core products
-# on NVIDIA. Selected with `use_kernel!(:flash_mma)`; the original kernel (`:$(RESERVED_KERNEL_NAME)`,
-# `flash/`) is untouched and stays the default. Design, measurements and the road to here:
+# on NVIDIA. Selected with `use_kernel!(SDPA, :flash_mma)`; the original kernel (`:$(RESERVED_KERNEL_NAME)`,
+# `attention/default/forward.jl`) is untouched and stays the default. Design, measurements and the road to here:
 # docs/done/FEATURE_flash_mma.md.
 #
 # ## Backend hooks
 #
-# Like `flash/`, this file names no backend symbol. The few operations KernelAbstractions has no
+# Like `attention/default/forward.jl`, this file names no backend symbol. The few operations KernelAbstractions has no
 # notion of — matrix fragments and the lanes that hold them — are hooks, declared below and
-# implemented per backend (Metal: `ext/LuxTriangleAttentionMetalExt/flash_mma.jl`, CUDA:
-# `ext/LuxTriangleAttentionCUDAExt/flash_mma.jl`), dispatched on KernelDispatch' backend tag
+# implemented per backend (Metal: `ext/LuxTriangleAttentionMetalExt/mma.jl`, CUDA:
+# `ext/LuxTriangleAttentionCUDAExt/mma.jl`), dispatched on KernelDispatch' backend tag
 # (`MetalBackendTag`, `CUDABackendTag`, ...), passed as a `Val{typeof(tag)}` kernel parameter that takes no
 # buffer slot.
 #
@@ -27,7 +27,7 @@
 # a device runs is TUNED (`tune_grid`), every candidate verified (also on a large `dO`, `DO_SCALE`).
 # BFloat16 has Float32's range; a Float16 `dS` can overflow for peaked attention with a large loss-scaled
 # `dO`, the FlashAttention-2 caveat. On the M1, BFloat16 operands are rejected by verification: Apple's
-# compiler cannot build a bfloat fragment from registers (see `ext/LuxTriangleAttentionMetalExt/flash_mma.jl`).
+# compiler cannot build a bfloat fragment from registers (see `ext/LuxTriangleAttentionMetalExt/mma.jl`).
 #
 # ## The fragment shape
 #
@@ -36,7 +36,7 @@
 # ENTRIES of each of `FM÷8` rows (its row SLOTS: rows `fr`, `fr+8`, …), so the lanes holding a row can reduce it
 # with shuffles (`_mma_rowmax`/`_mma_rowsum`).
 #
-#   Metal   8×8×8,   one slot: an 8×8 `simdgroup_matrix` (measured: `test/ext/metal/flash_mma.test.jl`).
+#   Metal   8×8×8,   one slot: an 8×8 `simdgroup_matrix` (measured: `test/ext/metal/mma.test.jl`).
 #   NVIDIA  16×8×16, two slots: `mma.sync` m16n8k16, whose accumulator holds rows g and g+8, columns 2t, 2t+1
 #           (g = lane÷4, t = lane%4). Two adjacent n8 accumulators are exactly one k16 operand `A`
 #           (`_mma_pfrag`), so the probabilities never leave registers there either.
@@ -209,10 +209,10 @@ end
 
 # Where `scale·log2e` is applied to `q`. Today it multiplies `q` while it is staged, and the product is rounded to the storage type: a
 # SECOND rounding of `q` (the first put it in that type), of relative size 2⁻¹¹ (Float16) or 2⁻⁸ (BFloat16), in every score.
-# With `scale_in_scores` (package preference, default `false`; compile time) `q` is staged as it is, exactly, and the scores are
+# With `scale_in_scores` (package preference, default `true`; compile time) `q` is staged as it is, exactly, and the scores are
 # multiplied by `scale·log2e` in Float32 after the matrix product. `_mma_qscale` multiplies the staged `q`, `_mma_score_scale`
 # the scores; each is 1 where the other applies the factor. Part of the kernel source tag.
-const SCALE_IN_SCORES = Preferences.@load_preference("scale_in_scores", false)::Bool
+const SCALE_IN_SCORES = Preferences.@load_preference("scale_in_scores", true)::Bool
 @inline _mma_qscale(scale) = SCALE_IN_SCORES ? 1f0 : scale * _LOG2E
 @inline _mma_score_scale(scale) = SCALE_IN_SCORES ? scale * _LOG2E : 1f0
 
@@ -329,7 +329,7 @@ end
             j = j0 + Int32($(8 * (u - 1)))
             if j < n
                 m, l = st[$u]
-                dead = m <= 0.5f0 * _MMA_NEG     # no live key in this row: o = mean(v), lse = -Inf, as `flash/`
+                dead = m <= 0.5f0 * _MMA_NEG     # no live key in this row: o = mean(v), lse = -Inf, as `attention/default/forward.jl`
                 w = dead ? inv(Float32(n)) : inv(l)   # (every score is `_MMA_NEG`, p = 1: O holds Σₖ vₖ)
                 ob = base + j * step + col + Int32(1)
                 $(stores...)

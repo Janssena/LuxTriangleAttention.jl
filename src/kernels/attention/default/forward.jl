@@ -41,7 +41,7 @@
 #
 # `lse` is likewise `Float32`: it is the residual the backward reconstructs probabilities from.
 # So low-precision storage buys bandwidth and local-memory headroom (a smaller `T` makes larger `KT`
-# legal, see `admissible` in `flash/tune.jl`) without touching the arithmetic that needs the range.
+# legal, see `admissible` in `attention/default/tune.jl`) without touching the arithmetic that needs the range.
 #
 
 const _LOG2E = Float32(1.4426950408889634)
@@ -89,7 +89,7 @@ Per key tile of `KT` keys, the group stages `k`, `v` and the tile's key mask int
 thread then walks the tile in SUB-BLOCKS of `SB` keys. A sub-block's `SB` scores are formed first,
 their maximum updates the running maximum ONCE, and the accumulator is rescaled once — rather than
 once per key, which costs a full `DIM`-wide multiply and a second exponential per key. `SB` trades
-that saving against `SB` extra live registers and is tuned per device (see `flash/tune.jl`).
+that saving against `SB` extra live registers and is tuned per device (see `attention/default/tune.jl`).
 
 Softmax runs in base 2: `scale·log2(e)` is folded into `q` once and `log2(e)` into each bias value,
 so every exponential is a bare `exp2`. `lse` is converted back to the natural log on the way out.

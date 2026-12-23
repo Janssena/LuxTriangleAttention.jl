@@ -76,7 +76,7 @@ mma_dim_runs(dim::Integer) = dim % last(mma_frag_shape()) == 0
 
 The storage type `:flash_mma` computes a call of storage type `T` at on this device: `T` itself (the default, Metal), or the
 type its matrix units take instead, to which the call's inputs are cast (saturating) and from which the results are cast back
-(CUDA: Float32 runs at Float16); `nothing` when there is none, and the call runs `:default`. See `_narrow` in `sdpa_op.jl`.
+(CUDA: Float32 runs at Float16); `nothing` when there is none, and the call runs `:default`. See `_narrow` in `attention/op.jl`.
 """
 mma_compute_type(be, ::Type{T}) where {T} = T
 
@@ -168,7 +168,7 @@ flash_mma_config(::Type{T}, dim::Integer, n::Integer) where {T} = tuned_config(F
     tune_flash_mma!(lengths=tune_lengths(); dim, T=Float32, force=false) -> variants
 
 [`tune!`](@ref)`(FlashMMA(), lengths; dim, T, force)`: tune, compile and register the matrix-unit kernel
-`:$FLASH_MMA_NAME` at each length in `lengths`; select it with `use_kernel!(:$FLASH_MMA_NAME)`. A call of
+`:$FLASH_MMA_NAME` at each length in `lengths`; select it with `use_kernel!(SDPA, :$FLASH_MMA_NAME)`. A call of
 any length runs the closest tuned one; an eager call with none tunes [`tune_lengths`](@ref) lazily, a
 traced one refuses. `dim` must be a multiple of 8, and of the device's contraction width (8 on Metal, 16 on NVIDIA) to run
 on the matrix units; other multiples of 8 run `:default`.

@@ -1,12 +1,12 @@
 # The argument list of every built-in binary, written ONCE. Every launch of a built-in stage builds
-# its arguments here: the op's `forward`/`backward` (outputs as `OutArray`s, `src/kernels/sdpa_op.jl`)
+# its arguments here: the op's `forward`/`backward` (outputs as `OutArray`s, `src/kernels/attention/op.jl`)
 # and the tuner's candidate launches (preallocated buffers on a packed problem). So what the tuner
-# verifies and times is bound exactly as what the op calls, and `test/kernels/stage_args.test.jl` pins one list.
+# verifies and times is bound exactly as what the op calls, and `test/kernels/attention/stage_args.test.jl` pins one list.
 #
 # The order is the compiled kernels' (`kernel_argtypes`, `mma_argtypes`). KernelDispatch checks the TYPES
 # of the list against the binary's recorded `signature` (a `Float16` buffer for a `Float32` slot, an `Int64`
 # for an `Int32`, is refused naming the argument); it cannot tell two buffers of one type apart, so a swap
-# of those still binds without error — `test/kernels/stage_args.test.jl` pins the order, and the launch
+# of those still binds without error — `test/kernels/attention/stage_args.test.jl` pins the order, and the launch
 # tests compare every kernel's results with a reference, which a swapped pair would break.
 
 """

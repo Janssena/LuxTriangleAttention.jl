@@ -354,7 +354,7 @@ Ordinary broadcasting, not a `@kernel`: the RESULT costs nothing extra to materi
 the shape of `o`/`dO` reduced over one axis already the same size as `lse`), so a raw-pointer kernel
 buys nothing here. Works on any array backend — CPU, `MtlArray`, whatever `q`/`k`/`v` already are,
 for the same reason `SDPA()`'s CPU fallback needs no device-specific kernel of its own either,
-see `src/kernels/sdpa_op.jl`.
+see `src/kernels/attention/op.jl`.
 
 Written as a FUSED reduction rather than the obvious `sum(Float32.(o) .* Float32.(dO); dims=1)`,
 because that form materialises the PRODUCT in full before reducing it away: one extra
