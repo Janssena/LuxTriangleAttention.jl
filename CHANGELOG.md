@@ -3,7 +3,7 @@
 All notable changes to LuxTriangleAttention.jl. Format loosely follows
 [Keep a Changelog](https://keepachangelog.com/).
 
-## [Unreleased]
+## [0.6.0] — 2026-12-23
 
 ### Changed
 
